@@ -293,10 +293,10 @@ footer.note a { color: inherit; }
     <p class="hint">Elige uno o varios. Las fichas se reparten a partes iguales entre los que elijas.</p>
     <div class="modes">
       <label class="mode"><input type="checkbox" name="type" value="read">
-        <b>Leer la nota</b><span>Una nota en el pentagrama: ¿cuál es?</span>
+        <b>Leer notas</b><span>Uno o dos compases de melodía, con sus figuras y silencios: nombra las notas de izquierda a derecha.</span>
         <div class="illus" id="illus-read" aria-hidden="true"></div></label>
       <label class="mode"><input type="checkbox" name="type" value="chain">
-        <b>Escala en cadena</b><span>Notas seguidas de la escala en el pentagrama: nómbralas de izquierda a derecha.</span>
+        <b>Escala en cadena</b><span>Notas seguidas de la escala, en uno o dos compases: nómbralas de izquierda a derecha.</span>
         <div class="illus" aria-hidden="true">
           <svg viewBox="0 -24 170 112">
             <path d="M6 80 H38 V62 H70 V44 H102 V26 H134 V8 H164" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
@@ -425,7 +425,7 @@ footer.note a { color: inherit; }
         <legend>Silencios</legend>
         <div class="checks" id="r-rests"></div>
       </fieldset>
-      <fieldset class="field opt-rhythm">
+      <fieldset class="field opt-meters">
         <legend>Compases</legend>
         <div class="checks" id="r-meters"></div>
       </fieldset>
@@ -977,7 +977,9 @@ function figs(len) {
 }
 function makeCard(type) {
   if (type === 'rhythm') return makeRhythm();
-  if (type === 'chain' || (type === 'sing' && (cfg.singWhat === 'scales' || (cfg.singWhat === 'mixed' && Math.random() < 0.5)))) return { type, ...makeChain() };
+  if (type === 'read') return makeRead();
+  if (type === 'chain') return meterChain({ type, ...makeChain() });
+  if (type === 'sing' && (cfg.singWhat === 'scales' || (cfg.singWhat === 'mixed' && Math.random() < 0.5))) return { type, ...makeChain() };
   const c = pick(cfg.clefs), n = pick(notesOf(c));
   return { type, c, notes: [n], ask: [n], ...(type === 'read' ? { durs: figs(1) } : {}) };
 }
@@ -999,6 +1001,73 @@ function makeChain() {
   const len = Math.min(seq.length, rand(Math.min(3, cfg.len), cfg.len)), at = rand(0, seq.length - len);
   const notes = seq.slice(at, at + len);
   return { c, d, k: 1, notes, ask: notes, durs: figs(len) };
+}
+// ---------- Lectura como en el libro de solfeo: uno o dos compases con figuras, silencios y barras ----------
+function weightedPick(opts) {
+  let x = Math.random() * opts.reduce((a, o) => a + o.w, 0);
+  for (const o of opts) if ((x -= o.w) < 0) return o;
+  return opts[opts.length - 1];
+}
+// Con 4/4, un compás; con 2/4 y 3/4, dos. Los compases son los elegidos (los mismos que en el solfeo)
+const READ_BARS = { 2: 2, 3: 2, 4: 1 };
+const readMeters = () => (cfg.rmeters.length ? cfg.rmeters : [2, 4]);
+// Ritmo por pulsos: negra, dos corcheas, blanca (en su sitio del compás), corchea y silencio de corchea
+// (cerrando la frase, al final del compás) y silencio de negra (solo al final). Los eventos aún no llevan nota.
+function readRhythm(ts) {
+  const bars = READ_BARS[ts] || 1, total = ts * bars, ev = [];
+  for (let b = 0; b < total; b++) {
+    const inBar = b % ts, notes = ev.filter(e => e.n !== null).length;
+    const opts = [{ k: 'q', w: 4 }, { k: '88', w: 3 }];
+    if (ts - inBar >= 2 && inBar % 2 === 0) opts.push({ k: 'h', w: 1.5 });
+    if (inBar === ts - 1 && b > 0) opts.push({ k: '8r', w: 1.5 });
+    if (b === total - 1 && notes >= 3) opts.push({ k: 'r', w: 1.5 });
+    const k = weightedPick(opts).k;
+    if (k === 'q') ev.push({ n: 0, b, d: 1 });
+    else if (k === '88') ev.push({ n: 0, b, d: 0.5 }, { n: 0, b: b + 0.5, d: 0.5 });
+    else if (k === 'h') { ev.push({ n: 0, b, d: 2 }); b++; }
+    else if (k === '8r') ev.push({ n: 0, b, d: 0.5 }, { n: null, b: b + 0.5, d: 0.5 });
+    else ev.push({ n: null, b, d: 1 });
+  }
+  return { ts, bars, ev };
+}
+// Melodía como las del libro: sobre todo por grados, con saltos pequeños (de tercera a quinta) y alguna nota repetida
+const STEP_W = { 0: 0.4, 1: 6, 2: 2, 3: 0.8, 4: 0.4 };
+function melody(pool, count) {
+  const out = [], mid = Math.floor(pool.length / 2);
+  let prev = pool[Math.max(0, Math.min(pool.length - 1, mid + rand(-2, 2)))];
+  for (let i = 0; i < count; i++) {
+    if (i) {
+      const opts = pool.filter(n => Math.abs(n - prev) <= 4 && !(n === prev && out[i - 2] === prev)).map(n => ({ n, w: STEP_W[Math.abs(n - prev)] }));
+      prev = opts.length ? weightedPick(opts).n : pool.reduce((a, n) => (n !== prev && Math.abs(n - prev) < Math.abs(a - prev) ? n : a), pool[0]);
+    }
+    out.push(prev);
+  }
+  return out;
+}
+// Leer notas: uno o dos compases de melodía, de 3 a 8 notas
+function makeRead() {
+  const c = pick(cfg.clefs);
+  let r;
+  for (let i = 0; i < 50; i++) {
+    r = readRhythm(pick(readMeters()));
+    const k = r.ev.filter(e => e.n !== null).length;
+    if (k >= 3 && k <= 8) break;
+  }
+  const slots = r.ev.filter(e => e.n !== null), notes = melody(notesOf(c), slots.length);
+  slots.forEach((e, i) => { e.n = notes[i]; });
+  return { type: 'read', c, ...r, notes, ask: notes };
+}
+// La escala en cadena, en compases: un ritmo con tantas notas como la cadena (si no cabe, como antes)
+function meterChain(card) {
+  for (let i = 0; i < 400; i++) {
+    const r = readRhythm(pick(readMeters()));
+    const slots = r.ev.filter(e => e.n !== null);
+    if (slots.length !== card.notes.length) continue;
+    slots.forEach((e, k) => { e.n = card.notes[k]; });
+    const { durs, ...rest } = card;
+    return { ...rest, ...r };
+  }
+  return card;
 }
 const keyOf = card => [card.type, card.c || '', card.notes.join('.')].join(':');
 // Reparte las fichas a partes iguales entre los tipos elegidos (el resto, al azar)
@@ -1029,6 +1098,7 @@ function signature(c = cfg) {
   const types = c.types.slice().sort();
   const parts = [types.join('+'), c.size];
   if (usesChain(c)) parts.push(c.dir, c.len, c.step);
+  if (types.includes('read') || types.includes('chain')) parts.push('compases-' + c.rmeters.slice().sort().join(''));
   if (usesStaff(types)) parts.push(c.clefs.slice().sort().map(k => k + ':' + c.notes[k].slice().sort((a, b) => a - b).join('.')).join('+'));
   if (types.includes('rhythm')) parts.push(c.rfigs.join(''), c.rrests.join(''), c.notes.treble.slice().sort((a, b) => a - b).join('.'), c.rmeters.join(''), c.bpm, c.metro);
   if (types.includes('rhythm') || types.includes('sing')) parts.push(c.tune, c.octave);
@@ -1098,7 +1168,7 @@ function renderCardFace() {
     if (rhGeo) addPitchBall({ svg: rhGeo.svg, gap: rhGeo.gap, x: rhGeo.ev[0].x, y: rhGeo.ev[0].y });
     return;
   }
-  if (card.type === 'read') {
+  if (card.type === 'read' && !card.ev) {
     el.innerHTML = `${corner}<p class="prompt">¿Qué nota es?</p><div class="staff"></div>`;
   } else if (card.type === 'sing' && card.ask.length > 1) {
     const slots = card.ask.map((note, i) => {
@@ -1119,10 +1189,19 @@ function renderCardFace() {
       const cls = m === 'ok' ? 'ok' : m === 'bad' ? 'bad' : m === 'reveal' ? 'reveal' : (i === step && !locked ? 'cur' : '');
       return `<div class="slot ${cls}">${m ? nameOf(note) : ''}</div>`;
     }).join('');
-    el.innerHTML = `${corner}<p class="prompt">Nombra las notas <b>de izquierda a derecha</b></p><div class="staff"></div><div class="slots">${slots}</div>`;
+    el.innerHTML = `${corner}<p class="prompt">Nombra las notas <b>de izquierda a derecha</b></p><div class="staff${card.ev ? ' rhythm' : ''}"></div><div class="slots">${slots}</div>`;
   }
   const staffEl = el.querySelector('.staff');
-  if (staffEl && card.notes.length > 1) {
+  if (staffEl && card.ev) {
+    // Lectura en compases: cada nota con su color (la que toca, en dorado); los silencios, en negro
+    let k = 0;
+    const states = card.ev.map(e => {
+      if (e.n === null) return null;
+      const i = k++, m = marks[i];
+      return m === 'ok' ? 'ok' : m === 'bad' ? 'bad' : i === step && !locked ? 'cur' : null;
+    });
+    drawRhythm(staffEl, card, states, Math.min(560, 170 + card.ev.length * 48));   // con pocas notas, más estrecho y así más grande
+  } else if (staffEl && card.notes.length > 1) {
     const okC = cssVar('--ok'), badC = cssVar('--bad'), curC = cssVar('--gold');   // la que toca, en dorado
     const notes = card.notes.map((n, i) => ({ n, d: card.durs?.[i], color: marks[i] === 'ok' ? okC : marks[i] === 'bad' ? badC : i === step && !locked ? curC : null }));
     const geo = drawStaff(staffEl, card.c, notes, 200 + notes.length * 40);
@@ -1169,7 +1248,7 @@ function showCard(animate) {
   locked = false; step = 0; marks = [];
   const card = current(), sing = card.type === 'sing', rhythm = card.type === 'rhythm';
   rStates = rhythm ? card.ev.map(() => null) : [];
-  $('deck').classList.toggle('wide', rhythm);
+  $('deck').classList.toggle('wide', rhythm || !!card.ev);
   $('answers').hidden = sing || rhythm;
   $('sing-controls').hidden = !sing;
   $('rhythm-controls').hidden = !rhythm;
@@ -1246,14 +1325,14 @@ function finishCard(ok, failText, silent = false) {
   game.ms += ms;
   game.answers++;
   game.lastId = card.id;
-  if (card.type === 'read' || (card.type === 'sing' && card.ask.length === 1)) marks[0] = ok ? 'ok' : 'bad';
+  if ((card.type === 'read' || card.type === 'sing') && card.ask.length === 1) marks[0] = ok ? 'ok' : 'bad';
   ['rhythm-go', 'rhythm-listen'].forEach(id => { $(id).disabled = true; });
   renderCardFace();
   if (card.type === 'sing' && !silent) singResult(ok);
   if (ok) {
     game.learned++;
     const base = game.round === 1 ? PTS_FIRST : PTS_LATER;
-    const [fast, slow] = SPEED[card.type].map(t => t * card.ask.length);
+    const [fast, slow] = SPEED[card.type === 'read' && card.ask.length > 1 ? 'chain' : card.type].map(t => t * card.ask.length);
     const bonus = ms <= fast ? PTS_SPEED : ms >= slow ? 0 : Math.round(PTS_SPEED * (slow - ms) / (slow - fast));
     if (game.round === 1) game.pts.first += base; else game.pts.later += base;
     game.pts.speed += bonus;
@@ -1268,7 +1347,7 @@ function finishCard(ok, failText, silent = false) {
     $('feedback').innerHTML = `${failText}.<span class="pts">−${PTS_MISS}</span>`;
     $('feedback').className = 'feedback bad';
     $('card').classList.add('wrong');
-    waitTimer = setTimeout(() => leave(false), card.type === 'read' ? 1700 : card.type === 'rhythm' ? 3200 : 2600);
+    waitTimer = setTimeout(() => leave(false), card.type === 'read' && card.ask.length === 1 ? 1700 : card.type === 'rhythm' ? 3200 : 2600);
   }
   saveGame();
 }
@@ -1434,7 +1513,8 @@ const R_ATTACK = 0.05;    // s del principio de cada nota que no cuentan
 let rStates = [], rhGeo = null, rh = null;
 // Dibuja los dos compases y devuelve dónde queda cada nota o silencio
 function drawRhythm(el, card, states, W) {
-  const ts = card.ts || 4, bars = card.bars || 2;
+  const ts = card.ts || 4, bars = card.bars || 2, clef = card.c || 'treble';
+  const restKey = vfKey(CLEFS[clef].bottom + 4), wholeRestKey = vfKey(CLEFS[clef].bottom + 6);   // 3.ª y 4.ª línea
   W = W || 560;
   // Con muchas notas, los compases se reparten en dos pentagramas; cada compás, ancho según sus notas
   const lines = card.ev.length > 16 && bars > 1 ? 2 : 1, perLine = Math.ceil(bars / lines);
@@ -1463,8 +1543,8 @@ function drawRhythm(el, card, states, W) {
   [...Array(bars).keys()].forEach(bar => {
     const line = Math.floor(bar / perLine);
     const st = new VF.Stave(xs[bar], TOP + line * LINE_H, ws[bar], { fill_style: ink });
-    if (bar % perLine === 0) st.addClef('treble');
-    if (bar === 0) st.addTimeSignature(`${ts}/4`);
+    if (bar % perLine === 0) st.addClef(clef);
+    if (bar === 0) st.addTimeSignature(card.type !== 'rhythm' && ts === 4 ? 'C' : `${ts}/4`);
     if (bar === bars - 1) st.setEndBarType(VF.Barline.type.END);
     st.setContext(ctx).draw();
     gap = st.getSpacingBetweenLines();
@@ -1472,8 +1552,8 @@ function drawRhythm(el, card, states, W) {
     const notes = evs.map(e => {
       const dur = VF_DUR[e.d] || 'q';
       const sn = e.n === null
-        ? new VF.StaveNote({ clef: 'treble', keys: [dur === 'w' ? 'd/5' : 'b/4'], duration: dur + 'r' })
-        : new VF.StaveNote({ clef: 'treble', keys: [vfKey(e.n)], duration: dur });
+        ? new VF.StaveNote({ clef, keys: [dur === 'w' ? wholeRestKey : restKey], duration: dur + 'r' })
+        : new VF.StaveNote({ clef, keys: [vfKey(e.n)], duration: dur, auto_stem: true });
       const s = states[e.i];
       const c = s === 'ok' ? okC : s === 'bad' ? badC : s === 'cur' ? curC : ink;
       sn.setStyle({ fillStyle: c, strokeStyle: c });
@@ -1764,15 +1844,13 @@ function showResults() {
   const hard = [...byCard.values()].sort((a, b) => b.n - a.n).slice(0, 6);
   $('hard-wrap').hidden = !hard.length;
   $('hard').innerHTML = hard.map(({ c, n }) => {
-    const label = c.type === 'chain' || (c.type === 'sing' && c.ask.length > 1)
-      ? (c.type === 'sing' ? 'Cantar ' : '') + c.ask.map(nameOf).join(' ')
-      : c.type === 'rhythm' ? `Solfeo en ${c.ts || 4}/4`
-      : (c.type === 'sing' ? 'Cantar ' : '') + nameOf(c.ask[0]);
+    const label = c.type === 'rhythm' ? `Solfeo en ${c.ts || 4}/4`
+      : (c.type === 'sing' ? 'Cantar ' : '') + c.ask.map(nameOf).join(' ');
     return `<li>${c.c ? '<div class="mini"></div>' : ''}<span>${label} · ${n} ${n === 1 ? 'fallo' : 'fallos'}</span></li>`;
   }).join('');
   $('hard').querySelectorAll('.mini').forEach((m, i) => {
     const c = hard.filter(h => h.c.c)[i].c;
-    if (c.type === 'rhythm') { m.classList.add('mini-wide'); drawRhythm(m, c, []); }
+    if (c.ev) { m.classList.add('mini-wide'); drawRhythm(m, c, []); }
     else if (c.notes.length > 1) { m.classList.add('mini-wide'); drawStaff(m, c.c, c.notes.map((n, i) => ({ n, d: c.durs?.[i] })), 200 + c.notes.length * 40); }
     else drawStaff(m, c.c, [{ n: c.notes[0], d: c.durs?.[0] }], 150);
   });
@@ -1858,6 +1936,7 @@ function renderHome() {
   document.querySelectorAll('.opt-sing').forEach(el => el.hidden = !cfg.types.includes('sing'));
   document.querySelectorAll('.opt-answer').forEach(el => el.hidden = !cfg.types.some(t => t === 'read' || t === 'chain'));
   document.querySelectorAll('.opt-rhythm').forEach(el => el.hidden = !cfg.types.includes('rhythm'));
+  document.querySelectorAll('.opt-meters').forEach(el => el.hidden = !cfg.types.some(t => t === 'rhythm' || t === 'read' || t === 'chain'));
   document.querySelectorAll('.opt-tune').forEach(el => el.hidden = !cfg.types.some(NEEDS_MIC));
   const rec = records[signature()];
   $('home-record').textContent = rec ? `Tu récord con estas opciones: ${fmt(rec.points)} puntos` : '';

@@ -6,8 +6,8 @@ Practica la lectura de notas, la escala y la entonación con un mazo de fichas: 
 
 ## Ejercicios
 
-- **Leer la nota:** una nota en el pentagrama; pulsa su nombre.
-- **Escala en cadena:** notas seguidas de la escala en el pentagrama, por grados o saltando una (solo líneas o solo espacios); nómbralas de izquierda a derecha.
+- **Leer notas:** uno o dos compases de melodía, como en un libro de solfeo (compás, barras, blancas, negras, corcheas y silencios; notas por grados y saltos pequeños); nombra las notas de izquierda a derecha.
+- **Escala en cadena:** notas seguidas de la escala, en uno o dos compases, por grados o saltando una (solo líneas o solo espacios); nómbralas de izquierda a derecha.
 - **Solfeo con metrónomo:** unos ocho pulsos (cuatro compases de 2/4, tres de 3/4 o dos de 4/4) generados con las figuras (de redonda a semicorchea), silencios, notas y compases (2/4, 3/4, 4/4) que elijas. Tras un compás de cuenta, entona cada nota a tempo y calla en los silencios. El metrónomo puede ser sonoro y visual, solo visual o desactivarse.
 - **Entonar:** suena la nota de la ficha y la cantas; el micrófono comprueba si es la correcta. También puede ser una escala: suena la primera nota y cantas las notas seguidas de izquierda a derecha (notas sueltas, escalas o mezclado).
 
